@@ -380,6 +380,11 @@ static inline int lmp_margin(int depth, int improving)
     return (3 + depth * depth) / (2 - improving);
 }
 
+static inline int see_prune_margin(int depth, int is_quiet)
+{
+    return is_quiet ? -25 * depth * depth : -90 * depth * depth;
+}
+
 // negamax alpha beta search
 static inline int negamax(int alpha, int beta, int depth, int can_null)
 {
@@ -532,6 +537,20 @@ static inline int negamax(int alpha, int beta, int depth, int can_null)
 
     for (int count = 0; count < move_list->count; count++)
     {
+
+        int move = move_list->moves[count];
+        int is_quiet = get_move_capture(move) == 0 && get_move_promoted(move) == 0;
+
+        // SEE pruning
+        if (moves_searched > 0 && !pv_node && !in_check && depth <= 6
+            && get_move_promoted(move) == 0 && abs(alpha) < mate_score)
+        {
+            if (!see_ge(move, see_prune_margin(depth, is_quiet)))
+            {
+                continue;
+            }
+        }
+
         copy_board();
         ply++;
 
@@ -551,9 +570,6 @@ static inline int negamax(int alpha, int beta, int depth, int can_null)
         }
 
         legal_moves++;
-
-        int move = move_list->moves[count];
-        int is_quiet = get_move_capture(move) == 0 && get_move_promoted(move) == 0;
 
         // Quiet move pruning (Futility Pruning & Late Move Pruning) on non-PV nodes.
         // Checked after make_move so checking moves are never pruned, and after
