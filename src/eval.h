@@ -8,6 +8,8 @@
 
 #define eval_none 32000
 
+extern int engine_color;
+
 void eval_set_pawn_cache(int on);
 
 void init_eval();

@@ -48,4 +48,98 @@ void parse_weights(char *raw);
 void parse_weights_from_file(char *file);
 void write_weights(char *file);
 
+typedef struct personality {
+    I16 divide;
+    I16 contempt;
+    I16 keep_queens;
+    I16 pst[2];
+    I16 mobility[2];
+    I16 bishops[2];
+    I16 pawn_structure[2];
+    I16 pawn_passed[2];
+    I16 king_danger[2];
+    I16 king_shelter[2];
+    I16 passed_pieces[2];
+    I16 rooks[2];
+} personality;
+
+static const personality personality_default = {
+    .divide = 100,
+    .contempt = 0,
+    .keep_queens = 0,
+    .pst = {100, 100},
+    .mobility = {100, 100},
+    .bishops = {100, 100},
+    .pawn_structure = {100, 100},
+    .pawn_passed = {100, 100},
+    .king_shelter = {100, 100},
+    .king_danger = {100, 100},
+    .passed_pieces = {100, 100},
+    .rooks = {100, 100}
+};
+
+static const personality personality_aggressive = {
+    .divide = 100,
+    .contempt = 35,
+    .keep_queens = 35,
+    .pst = {110, 110},
+    .mobility = {140, 140},
+    .bishops = {110, 110},
+    .pawn_structure = {65, 65},
+    .pawn_passed = {110, 110},
+    .king_shelter = {75, 75},
+    .king_danger = {55, 190},
+    .passed_pieces = {110, 110},
+    .rooks = {135, 135}
+};
+
+static const personality personality_defensive = {
+    .divide = 100,
+    .contempt = -25,
+    .keep_queens = -35,
+    .pst = {95, 95},
+    .mobility = {85, 85},
+    .bishops = {90, 90},
+    .pawn_structure = {145, 145},
+    .pawn_passed = {115, 115},
+    .king_shelter = {150, 150},
+    .king_danger = {190, 60},
+    .passed_pieces = {115, 115},
+    .rooks = {95, 95}
+};
+
+static const personality personality_positional = {
+    .divide = 100,
+    .contempt = 10,
+    .keep_queens = 0,
+    .pst = {118, 118},
+    .mobility = {90, 90},
+    .bishops = {140, 140},
+    .pawn_structure = {140, 140},
+    .pawn_passed = {130, 130},
+    .king_shelter = {115, 115},
+    .king_danger = {100, 100},
+    .passed_pieces = {140, 140},
+    .rooks = {120, 120}
+};
+
+static const personality personality_active = {
+    .divide = 100,
+    .contempt = 20,
+    .keep_queens = 10,
+    .pst = {120, 120},
+    .mobility = {155, 155},
+    .bishops = {125, 125},
+    .pawn_structure = {75, 75},
+    .pawn_passed = {115, 115},
+    .king_shelter = {95, 95},
+    .king_danger = {100, 105},
+    .passed_pieces = {115, 115},
+    .rooks = {150, 150}
+};
+
+extern personality current_personality;
+
+void print_personality_option();
+
 #endif

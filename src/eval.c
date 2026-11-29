@@ -2,6 +2,8 @@
 
 #include <assert.h>
 
+int engine_color = white;
+
 #define FILE_A_BB 0x0101010101010101ULL
 
 U64 file_masks[64];
@@ -121,7 +123,7 @@ static inline int get_game_phase()
     return knight + bishop + rook + queen;
 }
 
-static inline void eval_material_and_placement(int *mg_total, int *eg_total, int color)
+static inline void eval_material_and_placement(int *mg_total, int *eg_total, int color, int personality_mul)
 {
     int base = P_FOR_SIDE(color);
 
@@ -176,8 +178,8 @@ static inline void eval_material_and_placement(int *mg_total, int *eg_total, int
             pop_bit(bb, sq);
         }
 
-        mg_score += count * mg_weights.material[piece] + mg_placement;
-        eg_score += count * eg_weights.material[piece] + eg_placement;
+        mg_score += count * mg_weights.material[piece] * current_personality.divide + mg_placement * personality_mul;
+        eg_score += count * eg_weights.material[piece] * current_personality.divide + eg_placement * personality_mul;
     }
 
     *mg_total += mg_score;
@@ -374,7 +376,8 @@ static inline void eval_passed_pawns(int *mg_total, int *eg_total, int color, U6
 
 typedef struct {
     U64 wp, bp;      // key: exact pawn bitboards, so no collisions possible
-    int mg, eg;      // pawn-structure + passed score, white minus black
+    int mg_struct[2], eg_struct[2];
+    int mg_passed[2], eg_passed[2];
     U64 att[2];      // pawn attacks per color, reused for the mobility area
     U64 passed[2];   // passed pawns per color
 } PawnEntry;
@@ -393,7 +396,7 @@ void eval_set_pawn_cache(int on)
     pawn_cache_on = on;
 }
 
-static inline PawnEntry *probe_pawns(void)
+static inline PawnEntry *probe_pawns()
 {
     U64 wp = bitboards[piece_P], bp = bitboards[piece_p];
 
@@ -408,29 +411,23 @@ static inline PawnEntry *probe_pawns(void)
     U64 att_w = ((wp >> 7) & not_a_file) | ((wp >> 9) & not_h_file);
     U64 att_b = ((bp << 7) & not_h_file) | ((bp << 9) & not_a_file);
 
-    int mgw = 0, egw = 0, mgb = 0, egb = 0;
-    U64 pw = 0ULL, pb = 0ULL;
-    eval_pawn_structure(&mgw, &egw, white, att_w, att_b);
-    eval_passed_pawns(&mgw, &egw, white, &pw);
-    eval_pawn_structure(&mgb, &egb, black, att_b, att_w);
-    eval_passed_pawns(&mgb, &egb, black, &pb);
+    PawnEntry n = {0};
+    eval_pawn_structure(&n.mg_struct[white], &n.eg_struct[white], white, att_w, att_b);
+    eval_pawn_structure(&n.mg_struct[black], &n.eg_struct[black], black, att_b, att_w);
 
-    e->wp = wp;  e->bp = bp;
-    e->mg = mgw - mgb;
-    e->eg = egw - egb;
-    e->passed[white] = pw;
-    e->passed[black] = pb;
-    e->att[white] = att_w;
-    e->att[black] = att_b;
+    eval_passed_pawns  (&n.mg_passed[white], &n.eg_passed[white], white, &n.passed[white]);
+    eval_passed_pawns  (&n.mg_passed[black], &n.eg_passed[black], black, &n.passed[black]);
+
+    n.wp = wp;  n.bp = bp;
+    n.att[white] = att_w;
+    n.att[black] = att_b;
+    *e = n;
     return e;
 }
 
-static inline void eval_king_safety(int *mg_total, int *eg_total, int color)
+static inline void eval_king_danger(int *mg_total, int *eg_total, int color)
 {
     int enemy = color ^ 1;
-    int ksq = eval_king_sq[color];
-    U64 own_pawns = bitboards[P_FOR_SIDE(color) + piece_P];
-    U64 enemy_pawns = bitboards[P_FOR_SIDE(enemy) + piece_P];
 
     int has_queen = bitboards[Q_FOR_SIDE(enemy)] != 0;
 
@@ -449,6 +446,15 @@ static inline void eval_king_safety(int *mg_total, int *eg_total, int color)
         }
         *mg_total -= danger;
     }
+
+}
+
+static inline int eval_king_shelter(int *mg_total, int *eg_total, int color)
+{
+    int enemy = color ^ 1;
+    int ksq = eval_king_sq[color];
+    U64 own_pawns = bitboards[P_FOR_SIDE(color) + piece_P];
+    U64 enemy_pawns = bitboards[P_FOR_SIDE(enemy) + piece_P];
 
     // pawn shield
     *mg_total += mg_weights.shield_near * count_bits(own_pawns & shield_near[color][ksq]);
@@ -551,13 +557,26 @@ static inline void eval_prepare()
     atk_count[white] = atk_count[black] = 0;
 }
 
+#define apply_personality(scale) do {                 \
+    mg_total[us]   += mg[us]   * (scale)[su];         \
+    mg_total[them] += mg[them] * (scale)[st];         \
+    eg_total[us]   += eg[us]   * (scale)[su];         \
+    eg_total[them] += eg[them] * (scale)[st];         \
+    mg[us] = mg[them] = eg[us] = eg[them] = 0;        \
+    } while (0)
+
 // TODO: optimize and improve later
 int evaluate(void)
 {
     int mg[2] = {0, 0};
     int eg[2] = {0, 0};
+    int mg_total[2] = {0, 0};
+    int eg_total[2] = {0, 0};
     int us = side;
     int them = us ^ 1;
+
+    int su = (us == engine_color) ? 0 : 1;   // 0 = engine's weights, 1 = opponent's
+    int st = su ^ 1;
 
     PawnEntry *pe = probe_pawns();
     mob_area[white] = ~(bitboards[piece_P] | pe->att[black]);
@@ -565,36 +584,68 @@ int evaluate(void)
 
     eval_prepare();
 
-    mg[us] += mg_weights.tempo;
-    eg[us] += eg_weights.tempo;
+    mg_total[us] += mg_weights.tempo * current_personality.divide;
+    eg_total[us] += eg_weights.tempo * current_personality.divide;
 
-    eval_material_and_placement(&mg[us], &eg[us], us);
-    eval_material_and_placement(&mg[them], &eg[them], them);
+    eval_material_and_placement(&mg_total[us], &eg_total[us], us, current_personality.pst[su]);
+    eval_material_and_placement(&mg_total[them], &eg_total[them], them, current_personality.pst[st]);
 
     eval_mobility(&mg[us], &eg[us], us);
     eval_mobility(&mg[them], &eg[them], them);
+    apply_personality(current_personality.mobility);
 
     eval_bishop_and_pawns(&mg[us], &eg[us], us);
     eval_bishop_and_pawns(&mg[them], &eg[them], them);
+    apply_personality(current_personality.bishops);
 
     // pawn structure
-    mg[us] += (us == white) ? pe->mg : -pe->mg;   // entry is white-relative
-    eg[us] += (us == white) ? pe->eg : -pe->eg;
+    mg[us] += pe->mg_struct[us];
+    eg[us] += pe->eg_struct[us];
+    mg[them] += pe->mg_struct[them];
+    eg[them] += pe->eg_struct[them];
+    apply_personality(current_personality.pawn_structure);
 
-    eval_king_safety(&mg[us], &eg[us], us);
-    eval_king_safety(&mg[them], &eg[them], them);
+    // passed pawns
+    mg[us] += pe->mg_passed[us];
+    eg[us] += pe->eg_passed[us];
+    mg[them] += pe->mg_passed[them];
+    eg[them] += pe->eg_passed[them];
+    apply_personality(current_personality.pawn_passed);
+
+    eval_king_danger(&mg[us], &eg[us], us);
+    eval_king_danger(&mg[them], &eg[them], them);
+    apply_personality(current_personality.king_danger);
+
+    eval_king_shelter(&mg[us], &eg[us], us);
+    eval_king_shelter(&mg[them], &eg[them], them);
+    apply_personality(current_personality.king_shelter);
 
     eval_passed_pieces(&mg[us], &eg[us], us, pe->passed[us]);
     eval_passed_pieces(&mg[them], &eg[them], them, pe->passed[them]);
+    apply_personality(current_personality.passed_pieces);
 
     eval_rooks(&mg[us], &eg[us], us);
     eval_rooks(&mg[them], &eg[them], them);
+    apply_personality(current_personality.rooks);
+
+    if (bitboards[piece_Q] && bitboards[piece_q])
+    {
+        int q_bonus = current_personality.keep_queens * current_personality.divide;
+        if (us == engine_color)
+        {
+            mg_total[us]   += q_bonus;
+        }
+        else
+        {
+            mg_total[them] += q_bonus;
+        }
+    }
 
     // tapered eval
-    int mg_eval = mg[us] - mg[them];
-    int eg_eval = eg[us] - eg[them];
+    int mg_eval = mg_total[us] - mg_total[them];
+    int eg_eval = eg_total[us] - eg_total[them];
     int mg_phase = get_game_phase();
     if (mg_phase > 24) mg_phase = 24;
     int eg_phase = 24 - mg_phase;
-    return (mg_eval * mg_phase + eg_eval * eg_phase) / 24;
+    return (mg_eval * mg_phase + eg_eval * eg_phase) / (24 * current_personality.divide);
 }

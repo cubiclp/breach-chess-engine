@@ -174,3 +174,18 @@ void write_weights(char *file)
 
     fclose(f);
 }
+
+personality current_personality = personality_default;
+
+void print_personality_option()
+{
+    printf("option name Personality type combo default Default");
+
+    printf(" var %s", "Default");
+    printf(" var %s", "Aggressive");
+    printf(" var %s", "Defensive");
+    printf(" var %s", "Positional");
+    printf(" var %s", "Active");
+
+    printf("\n");
+}

@@ -397,7 +397,7 @@ static inline int negamax(int alpha, int beta, int depth, int can_null)
 
     if (ply && is_repetition())
     {
-        return 0;
+        return (ply & 1) ? current_personality.contempt : -current_personality.contempt;
     }
 
     // a hack by Pedro Castro to figure out whether the current is PV node or not

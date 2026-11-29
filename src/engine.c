@@ -46,7 +46,7 @@ void debug()
     {
         clear_hash_table();
         U64 time = get_time_ms();
-        search_position(16);
+        search_position(12);
         U64 end = get_time_ms();
         printf("%llu ms\n", end - time);
         total += end - time;
