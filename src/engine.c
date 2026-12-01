@@ -40,7 +40,7 @@ void bench()
 
 void debug()
 {
-    parse_fen(tricky_position);
+    parse_fen(start_position);
     U64 total = 0;
     for (int i = 0; i < 1; i++)
     {

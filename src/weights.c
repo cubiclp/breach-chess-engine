@@ -186,6 +186,7 @@ void print_personality_option()
     printf(" var %s", "Defensive");
     printf(" var %s", "Positional");
     printf(" var %s", "Active");
+    printf(" var %s", "Worst");
 
     printf("\n");
 }

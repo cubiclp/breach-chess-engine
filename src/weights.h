@@ -49,7 +49,9 @@ void parse_weights_from_file(char *file);
 void write_weights(char *file);
 
 typedef struct personality {
+    I16 is_default;
     I16 divide;
+    I16 worst_move;
     I16 contempt;
     I16 keep_queens;
     I16 pst[2];
@@ -64,10 +66,12 @@ typedef struct personality {
 } personality;
 
 static const personality personality_default = {
-    .divide = 100,
+    .is_default = 1,
+    .divide = 1,
+    .worst_move = 0,
     .contempt = 0,
     .keep_queens = 0,
-    .pst = {100, 100},
+    .pst = {1, 1},
     .mobility = {100, 100},
     .bishops = {100, 100},
     .pawn_structure = {100, 100},
@@ -79,8 +83,11 @@ static const personality personality_default = {
 };
 
 static const personality personality_aggressive = {
+    .is_default = 0,
     .divide = 100,
+    .worst_move = 0,
     .contempt = 35,
+    .worst_move = 0,
     .keep_queens = 35,
     .pst = {110, 110},
     .mobility = {140, 140},
@@ -94,7 +101,9 @@ static const personality personality_aggressive = {
 };
 
 static const personality personality_defensive = {
+    .is_default = 0,
     .divide = 100,
+    .worst_move = 0,
     .contempt = -25,
     .keep_queens = -35,
     .pst = {95, 95},
@@ -109,7 +118,9 @@ static const personality personality_defensive = {
 };
 
 static const personality personality_positional = {
+    .is_default = 0,
     .divide = 100,
+    .worst_move = 0,
     .contempt = 10,
     .keep_queens = 0,
     .pst = {118, 118},
@@ -124,7 +135,9 @@ static const personality personality_positional = {
 };
 
 static const personality personality_active = {
+    .is_default = 0,
     .divide = 100,
+    .worst_move = 0,
     .contempt = 20,
     .keep_queens = 10,
     .pst = {120, 120},
@@ -136,6 +149,23 @@ static const personality personality_active = {
     .king_danger = {100, 105},
     .passed_pieces = {115, 115},
     .rooks = {150, 150}
+};
+
+static const personality personality_worst = {
+    .is_default = 0,
+    .divide = 100,
+    .contempt = 0,
+    .keep_queens = 0,
+    .worst_move = 1,
+    .pst = {100, 100},
+    .mobility = {100, 100},
+    .bishops = {100, 100},
+    .pawn_structure = {100, 100},
+    .pawn_passed = {100, 100},
+    .king_shelter = {100, 100},
+    .king_danger = {100, 100},
+    .passed_pieces = {100, 100},
+    .rooks = {100, 100}
 };
 
 extern personality current_personality;

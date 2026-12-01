@@ -309,6 +309,7 @@ static void parse_setoption(char *line)
         else if (strcmp(value, "Defensive")  == 0) current_personality = personality_defensive;
         else if (strcmp(value, "Positional") == 0) current_personality = personality_positional;
         else if (strcmp(value, "Active")     == 0) current_personality = personality_active;
+        else if (strcmp(value, "Worst")    == 0) current_personality = personality_worst;
 
         clear_hash_table(); // replace with your TT clear function
 

@@ -449,7 +449,7 @@ static inline void eval_king_danger(int *mg_total, int *eg_total, int color)
 
 }
 
-static inline int eval_king_shelter(int *mg_total, int *eg_total, int color)
+static inline void eval_king_shelter(int *mg_total, int *eg_total, int color)
 {
     int enemy = color ^ 1;
     int ksq = eval_king_sq[color];
@@ -557,13 +557,16 @@ static inline void eval_prepare()
     atk_count[white] = atk_count[black] = 0;
 }
 
-#define apply_personality(scale) do {                 \
-    mg_total[us]   += mg[us]   * (scale)[su];         \
-    mg_total[them] += mg[them] * (scale)[st];         \
-    eg_total[us]   += eg[us]   * (scale)[su];         \
-    eg_total[them] += eg[them] * (scale)[st];         \
-    mg[us] = mg[them] = eg[us] = eg[them] = 0;        \
-    } while (0)
+#define apply_personality(scale)                                \
+    if (!current_personality.is_default) {                      \
+        do {                                                    \
+            mg_total[us]   += mg[us]   * (scale)[su];           \
+            mg_total[them] += mg[them] * (scale)[st];           \
+            eg_total[us]   += eg[us]   * (scale)[su];           \
+            eg_total[them] += eg[them] * (scale)[st];           \
+            mg[us] = mg[them] = eg[us] = eg[them] = 0;          \
+        } while (0);                                            \
+    }
 
 // TODO: optimize and improve later
 int evaluate(void)
@@ -644,8 +647,18 @@ int evaluate(void)
     // tapered eval
     int mg_eval = mg_total[us] - mg_total[them];
     int eg_eval = eg_total[us] - eg_total[them];
+    if (current_personality.is_default)
+    {
+        mg_eval += mg[us] - mg[them];
+        eg_eval += eg[us] - eg[them];
+    }
     int mg_phase = get_game_phase();
     if (mg_phase > 24) mg_phase = 24;
     int eg_phase = 24 - mg_phase;
-    return (mg_eval * mg_phase + eg_eval * eg_phase) / (24 * current_personality.divide);
+    int blended = mg_eval * mg_phase + eg_eval * eg_phase;
+    if (current_personality.is_default)
+    {
+        return blended / 24;
+    }
+    return blended / (24 * current_personality.divide);
 }

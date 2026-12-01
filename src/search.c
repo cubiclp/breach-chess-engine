@@ -431,6 +431,8 @@ static inline int negamax(int alpha, int beta, int depth, int can_null)
 
     nodes++;
 
+    int worst_root = ply == 0 && current_personality.worst_move;
+
     int static_eval = in_check ? eval_none : evaluate();
     static_evals[ply] = static_eval;
 
@@ -592,8 +594,12 @@ static inline int negamax(int alpha, int beta, int depth, int can_null)
             }
         }
 
+        if (worst_root)
+        {
+            score = negamax(-infinity, infinity, depth - 1, 1);
+        }
         // full depth search
-        if (moves_searched == 0)
+        else if (moves_searched == 0)
         {
             score = -negamax(-beta, -alpha, depth - 1, 1);
         }
@@ -648,7 +654,7 @@ static inline int negamax(int alpha, int beta, int depth, int can_null)
         moves_searched++;
 
         // found a better move
-        if (score > alpha)
+        if (worst_root ? (score >= alpha) : (score > alpha))
         {
             hash_flag = hash_flag_exact;
 
@@ -719,7 +725,10 @@ static inline int negamax(int alpha, int beta, int depth, int can_null)
         }
     }
 
-    write_hash_entry(alpha, depth, hash_flag, best_move);
+    if (!worst_root)
+    {
+        write_hash_entry(alpha, depth, hash_flag, best_move);
+    }
 
     // node/move fails low
     return alpha;
@@ -773,13 +782,26 @@ void search_position(int depth)
             break;
         }
 
-        follow_pv = 1;
+        if (current_personality.worst_move)
+        {
+            alpha = -infinity;
+            beta = infinity;
+            follow_pv = 0;
+        }
+        else
+        {
+            follow_pv = 1;
+        }
 
         score = negamax(alpha, beta, current_depth, 1);
 
         if (stopped == 1) break;
 
-        if ((score <= alpha) || (score >= beta))
+        if (current_personality.worst_move)
+        {
+            score = -score;
+        }
+        else if ((score <= alpha) || (score >= beta))
         {
             alpha = -infinity;
             beta = infinity;
