@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include "board.h"
 #include "attacks.h"
 
@@ -49,6 +50,8 @@ int enpassant = no_sq;
 int castle;
 
 U64 hash_key;
+
+int half_move_clock;
 
 U64 repetition_table[1000];
 int repetition_index;
@@ -240,6 +243,16 @@ int make_move(int move)
                 pop_bit(occupancies[both], a8); set_bit(occupancies[both], d8);
                 break;
         }
+    }
+
+    // update half move clock
+    if (piece == piece_P || piece == piece_p || capture_flag)
+    {
+        half_move_clock = 0;
+    }
+    else
+    {
+        half_move_clock++;
     }
 
     // change the GLOBAL side to move + hash it
@@ -445,6 +458,8 @@ void parse_fen(char *fen)
     enpassant = no_sq;
     castle = castle_none;
 
+    half_move_clock = 0;
+
     repetition_index = 0;
     memset(repetition_table, 0ULL, sizeof(repetition_table));
     //ply = 0;
@@ -526,9 +541,20 @@ void parse_fen(char *fen)
         int file = fen[0] - 'a';
         int rank = 8 - (fen[1] - '0');
         enpassant = rank * 8 + file;
-    } else
+    }
+    else
     {
         enpassant = no_sq;
+    }
+
+    while (*fen && *fen != ' ')
+    {
+        fen++;
+    }
+    if (*fen == ' ')
+    {
+        fen++;
+        half_move_clock = atoi(fen);
     }
 
     // make occupancies

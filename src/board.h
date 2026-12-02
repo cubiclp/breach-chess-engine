@@ -20,6 +20,8 @@ extern int castle;
 // "almost" unique position identifier aka hash key or position key
 extern U64 hash_key;
 
+extern int half_move_clock;
+
 extern U64 repetition_table[1000];
 extern int repetition_index;
 
@@ -58,13 +60,15 @@ void parse_fen(char *fen);
     memcpy(bitboards_copy, bitboards, 96);                                  \
     memcpy(occupancies_copy, occupancies, 24);                              \
     side_copy = side, enpassant_copy = enpassant, castle_copy = castle;     \
-    U64 hash_key_copy = hash_key;
+    U64 hash_key_copy = hash_key;                                           \
+    int half_move_clock_copy = half_move_clock;
 
 #define restore_board()                                                     \
     memcpy(bitboards, bitboards_copy, 96);                                  \
     memcpy(occupancies, occupancies_copy, 24);                              \
     side = side_copy, enpassant = enpassant_copy, castle = castle_copy;     \
-    hash_key = hash_key_copy;
+    hash_key = hash_key_copy;                                               \
+    half_move_clock = half_move_clock_copy;
 
 #define DARK_SQUARES_MASK 0x55AA55AA55AA55AAULL
 #define LIGHT_SQUARES_MASK 0xAA55AA55AA55AA55ULL

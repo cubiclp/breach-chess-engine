@@ -363,6 +363,7 @@ void uci_loop(void)
         {
             parse_fen(start_position);
             clear_hash_table();
+            clear_history();
         }
         else if (strncmp(input, "go", 2) == 0)
         {

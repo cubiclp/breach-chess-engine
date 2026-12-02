@@ -38,9 +38,9 @@ void bench()
     perft_test(5);
 }
 
-void debug()
+void debug(char *fen)
 {
-    parse_fen(start_position);
+    parse_fen(fen);
     U64 total = 0;
     for (int i = 0; i < 1; i++)
     {
@@ -64,14 +64,17 @@ void texel_tune()
     tune(WEIGHTS_FILE_PATH_FOR_TUNING, DATA_SET_PATH_FOR_TUNING_LICHESS, 0);
 }
 
-//#define BREACH_DEBUG
+#define BREACH_DEBUG
 
 int main()
 {
     init_all();
 
 #ifdef BREACH_DEBUG
-    debug();
+    debug(start_position);
+    debug(tricky_position);
+    debug(killer_position);
+    debug(cmk_position);
 #else
     uci_loop();
 #endif

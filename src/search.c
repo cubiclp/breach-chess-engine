@@ -188,46 +188,46 @@ static inline int score_move(int move, int tt_move, int use_see)
     return 0;
 }
 
-static inline void shell_sort(moves *move_list, int move_scores[])
+static inline void score_moves(moves *move_list, int *scores_out, int tt_move, int use_see)
 {
-    int count = move_list->count;
-
-    // Start with a large gap, then reduce it step by step
-    for (int gap = count / 2; gap > 0; gap /= 2) {
-
-        // Perform a "gapped" insertion sort for this gap size
-        for (int i = gap; i < count; i++) {
-
-            // Current element to be placed correctly
-            int temp_move = move_list->moves[i];
-            int temp_score = move_scores[i];
-            int j = i;
-
-            // Shift smaller elements right so temp lands after all larger scores (descending)
-            while (j >= gap && move_scores[j - gap] < temp_score) {
-                move_list->moves[j] = move_list->moves[j - gap];
-                move_scores[j] = move_scores[j - gap];
-                j -= gap;
-            }
-
-            // Place temp in its correct location
-            move_list->moves[j] = temp_move;
-            move_scores[j] = temp_score;
-        }
+    for (int count = 0; count < move_list->count; count++)
+    {
+        scores_out[count] = score_move(move_list->moves[count], tt_move, use_see);
     }
 }
 
-// TODO: optimize this later, probably optimize the sorting part
-// tt_move: best move from the transposition table for this position (0 = none)
-static inline void sort_moves(moves *move_list, int tt_move, int use_see)
+int use_variance;
+
+// arranges the list such that moves[move_index] has the highest scoring move
+static inline void arrange_next_move(moves *move_list, int *scores, int move_index)
 {
-    int move_scores[move_list->count];
-    for (int count = 0; count < move_list->count; count++)
+    if (move_index == move_list->count - 1)
     {
-        move_scores[count] = score_move(move_list->moves[count], tt_move, use_see);
+        // only one move remaining in the list
+        return;
     }
-    // sort the moves
-    shell_sort(move_list, move_scores);
+
+    int best_index = move_index;
+    for (int i = move_index + 1; i < move_list->count; i++)
+    {
+        if (scores[i] > scores[best_index])
+        {
+            best_index = i;
+        }
+    }
+
+    // best move already inplace
+    if (best_index == move_index)
+    {
+        return;
+    }
+
+    int move_temp = move_list->moves[move_index];
+    int score_temp = scores[move_index];
+    move_list->moves[move_index] = move_list->moves[best_index];
+    scores[move_index] = scores[best_index];
+    move_list->moves[best_index] = move_temp;
+    scores[best_index] = score_temp;
 }
 
 void print_move_scores(moves *move_list, int use_see)
@@ -257,6 +257,22 @@ static inline void update_history(int piece, int target, int bonus)
 {
     int *h = &history_moves[piece][target];
     *h += bonus - *h * abs(bonus) / max_history;
+}
+
+static inline void age_history(void)
+{
+    for (int i = 0; i < 12; i++)
+    {
+        for (int j = 0; j < 64; j++)
+        {
+            history_moves[i][j] /= 2;
+        }
+    }
+}
+
+void clear_history(void)
+{
+    memset(history_moves, 0, sizeof(history_moves));
 }
 
 static inline int quiescene(int alpha, int beta)
@@ -290,11 +306,13 @@ static inline int quiescene(int alpha, int beta)
     moves move_list[1];
     generate_captures(move_list);
 
-    // quiescence does not probe the transposition table, so no hash move here
-    sort_moves(move_list, 0, 0);
+    int move_scores[256];
+    score_moves(move_list, move_scores, 0, 0);
 
     for (int count = 0; count < move_list->count; count++)
     {
+        arrange_next_move(move_list, move_scores, count);
+
         if (see(move_list->moves[count]) < 0)
         {
             continue;
@@ -384,6 +402,10 @@ static inline int see_prune_margin(int depth, int is_quiet)
 {
     return is_quiet ? -25 * depth * depth : -90 * depth * depth;
 }
+static inline int draw_score()
+{
+    return (ply & 1) ?  current_personality.contempt : -current_personality.contempt;
+}
 
 // negamax alpha beta search
 static inline int negamax(int alpha, int beta, int depth, int can_null)
@@ -397,7 +419,7 @@ static inline int negamax(int alpha, int beta, int depth, int can_null)
 
     if (ply && is_repetition())
     {
-        return (ply & 1) ? current_personality.contempt : -current_personality.contempt;
+        return draw_score();
     }
 
     // a hack by Pedro Castro to figure out whether the current is PV node or not
@@ -425,6 +447,12 @@ static inline int negamax(int alpha, int beta, int depth, int can_null)
     int in_check = is_square_attacked((side == white)
         ? get_ls1b_index(bitboards[piece_K])
         : get_ls1b_index(bitboards[piece_k]), side ^ 1);
+
+    // check for 50  move rule
+    if (ply && half_move_clock >= 100 && !in_check)
+    {
+        return draw_score();
+    }
 
     if (in_check) depth++;
     if (depth <= 0) return quiescene(alpha, beta);
@@ -530,7 +558,8 @@ static inline int negamax(int alpha, int beta, int depth, int can_null)
         enable_pv_scoring(move_list);
     }
 
-    sort_moves(move_list, tt_move, 1);
+    int move_scores[256];
+    score_moves(move_list, move_scores, tt_move, 1);
 
     int moves_searched = 0;
 
@@ -539,6 +568,7 @@ static inline int negamax(int alpha, int beta, int depth, int can_null)
 
     for (int count = 0; count < move_list->count; count++)
     {
+        arrange_next_move(move_list, move_scores, count);
 
         int move = move_list->moves[count];
         int is_quiet = get_move_capture(move) == 0 && get_move_promoted(move) == 0;
@@ -755,9 +785,9 @@ void search_position(int depth)
     score_pv = 0;
 
     memset(killer_moves, 0, sizeof(killer_moves));
-    memset(history_moves, 0, sizeof(history_moves));
     memset(pv_table, 0, sizeof(pv_table));
     memset(pv_length, 0, sizeof(pv_length));
+    age_history();
 
     for (int i = 0; i < max_ply; i++)
     {

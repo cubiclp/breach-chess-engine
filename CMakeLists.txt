@@ -41,7 +41,7 @@ add_executable(breachengine
 )
 
 target_compile_options(breachengine PRIVATE
-        $<$<CONFIG:Release>:-Ofast -flto=auto>
+        $<$<CONFIG:Release>:-Ofast -flto=auto -mavx2 -mbmi2>
         $<$<CONFIG:ReleaseDebug>:-Ofast>
 )
 
