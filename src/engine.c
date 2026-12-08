@@ -46,7 +46,7 @@ void debug(char *fen)
     {
         clear_hash_table();
         U64 time = get_time_ms();
-        search_position(12);
+        search_position(14);
         U64 end = get_time_ms();
         printf("%llu ms\n", end - time);
         total += end - time;
@@ -64,7 +64,7 @@ void texel_tune()
     tune(WEIGHTS_FILE_PATH_FOR_TUNING, DATA_SET_PATH_FOR_TUNING_LICHESS, 0);
 }
 
-#define BREACH_DEBUG
+//#define BREACH_DEBUG
 
 int main()
 {

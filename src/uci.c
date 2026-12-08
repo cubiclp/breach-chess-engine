@@ -3,13 +3,13 @@
 #include "movegen.h"
 #include "search.h"
 #include "eval.h"
+#include "staticanalysis.h"
 
 #ifdef _WIN32
 #include <io.h>
 #else
 #include <unistd.h>
 #endif
-
 // -------- Time control vars ---------- //
 
 int quit = 0;
@@ -285,7 +285,6 @@ void parse_go(char *command)
 
 static void parse_setoption(char *line)
 {
-    // 1. Strip trailing \r, \n, spaces, tabs
     size_t len = strlen(line);
     while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r' ||
                        line[len - 1] == ' '  || line[len - 1] == '\t'))
@@ -293,7 +292,6 @@ static void parse_setoption(char *line)
         line[--len] = '\0';
     }
 
-    // 2. Find "name " and "value "
     char *name  = strstr(line, "name ");
     char *value = strstr(line, "value ");
     if (!name || !value) return;
@@ -301,17 +299,16 @@ static void parse_setoption(char *line)
     name  += 5; // skip "name "
     value += 6; // skip "value "
 
-    // 3. Match option name (include trailing space so future options like PersonalityX don't collide)
     if (strncmp(name, "Personality ", 12) == 0)
     {
-        if      (strcmp(value, "Default")    == 0) current_personality = personality_default;
+        if (strcmp(value, "Default") == 0) current_personality = personality_default;
         else if (strcmp(value, "Aggressive") == 0) current_personality = personality_aggressive;
         else if (strcmp(value, "Defensive")  == 0) current_personality = personality_defensive;
         else if (strcmp(value, "Positional") == 0) current_personality = personality_positional;
-        else if (strcmp(value, "Active")     == 0) current_personality = personality_active;
-        else if (strcmp(value, "Worst")    == 0) current_personality = personality_worst;
+        else if (strcmp(value, "Active") == 0) current_personality = personality_active;
+        else if (strcmp(value, "Worst") == 0) current_personality = personality_worst;
 
-        clear_hash_table(); // replace with your TT clear function
+        clear_hash_table();
 
         printf("info string personality=%s keep_queens=%d contempt=%d king_attack=%d/%d\n",
                value, current_personality.keep_queens, current_personality.contempt,
@@ -329,7 +326,7 @@ void uci_loop(void)
     setbuf(stdin, NULL);
     setbuf(stdout, NULL);
 
-    char input[2000];
+    char input[16384];
 
     while (1)
     {

@@ -2,6 +2,8 @@
 
 #include <assert.h>
 
+#include "uci.h"
+
 int engine_color = white;
 
 #define FILE_A_BB 0x0101010101010101ULL

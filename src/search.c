@@ -8,8 +8,6 @@
 #include "staticanalysis.h"
 #include <stdarg.h>
 
-#define max_history 7000
-
 int current_search_depth;
 
 // most valuable victim & less valuable attacker
@@ -51,6 +49,8 @@ static int killer_moves[2][max_ply];
 
 // history moves [piece][board square]
 static int history_moves[12][64];
+
+static int counter_moves[12][64];
 
 /*
       ================================
@@ -94,6 +94,17 @@ static inline void enable_pv_scoring(moves *move_list)
     }
 }
 
+#define MOVE_SCORE_PV 20000
+#define MOVE_SCORE_TT 15000
+#define MOVE_SCORE_GOOD_CAPTURES 10000
+#define MOVE_SCORE_PROMOTION_QUEEN 9500
+#define MOVE_SCORE_FIRST_KILLER 9000
+#define MOVE_SCORE_SECOND_KILLER 8000
+#define MOVE_SCORE_COUNTER 7500
+#define MOVE_SCORE_HISTORY_MAX 7000
+#define MOVE_SCORE_PROMOTION_NON_QUEEN (-8000)
+#define MOVE_SCORE_BAD_CAPTURES (-10000)
+
 /*  =======================
          Move ordering
     =======================
@@ -108,20 +119,20 @@ static inline void enable_pv_scoring(moves *move_list)
     8. Bad captures                 -10000
 */
 
-static inline int score_move(int move, int tt_move, int use_see)
+static inline int score_move(int move, int tt_move, int use_see, int countermove)
 {
     if (score_pv)
     {
         if (pv_table[0][ply] == move)
         {
             score_pv = 0;
-            return 20000;
+            return MOVE_SCORE_PV;
         }
     }
 
     if (tt_move && move == tt_move)
     {
-        return 15000;
+        return MOVE_SCORE_TT;
     }
 
     // score capture move
@@ -153,10 +164,10 @@ static inline int score_move(int move, int tt_move, int use_see)
             int attacker = get_move_piece(move) % 6;
             int victim   = target_piece % 6;
             int good     = see_values[victim] >= see_values[attacker] || see_ge(move, 0);
-            return good ? mvv + 10000 : mvv - 10000;
+            return good ? mvv + MOVE_SCORE_GOOD_CAPTURES : mvv + MOVE_SCORE_BAD_CAPTURES;
         } else
         {
-            return mvv_lva[get_move_piece(move)][target_piece] + 10000;
+            return mvv_lva[get_move_piece(move)][target_piece] + MOVE_SCORE_GOOD_CAPTURES;
         }
     }
     // score quiet move
@@ -166,17 +177,21 @@ static inline int score_move(int move, int tt_move, int use_see)
         int promoted = get_move_promoted(move);
         if (promoted)
         {
-            if (promoted == piece_Q || promoted == piece_q) return 9500;
-            return -8000;   // below any history value (history stays within ±7000)
+            if (promoted == piece_Q || promoted == piece_q) return MOVE_SCORE_PROMOTION_QUEEN;
+            return MOVE_SCORE_PROMOTION_NON_QUEEN;   // below any history value (history stays within ±7000)
         }
         // score 1st killer move
         if (killer_moves[0][ply] == move)
         {
-            return 9000;
+            return MOVE_SCORE_FIRST_KILLER;
         }
         else if (killer_moves[1][ply] == move)
         {
-            return 8000;
+            return MOVE_SCORE_SECOND_KILLER;
+        }
+        else if (countermove != 0 && move == countermove)
+        {
+            return MOVE_SCORE_COUNTER;
         }
         // history moves
         else
@@ -188,15 +203,14 @@ static inline int score_move(int move, int tt_move, int use_see)
     return 0;
 }
 
-static inline void score_moves(moves *move_list, int *scores_out, int tt_move, int use_see)
+static inline void score_moves(moves *move_list, int *scores_out, int tt_move, int use_see, int countermove)
 {
     for (int count = 0; count < move_list->count; count++)
     {
-        scores_out[count] = score_move(move_list->moves[count], tt_move, use_see);
+        scores_out[count] = score_move(move_list->moves[count], tt_move, use_see, countermove);
     }
 }
 
-int use_variance;
 
 // arranges the list such that moves[move_index] has the highest scoring move
 static inline void arrange_next_move(moves *move_list, int *scores, int move_index)
@@ -237,7 +251,7 @@ void print_move_scores(moves *move_list, int use_see)
     {
         printf("  move: ");
         print_move(move_list->moves[count]);
-        printf(" score: %d\n", score_move(move_list->moves[count], 0, use_see));
+        printf(" score: %d\n", score_move(move_list->moves[count], 0, use_see, 0));
     }
 }
 
@@ -256,7 +270,7 @@ static inline int is_repetition(void)
 static inline void update_history(int piece, int target, int bonus)
 {
     int *h = &history_moves[piece][target];
-    *h += bonus - *h * abs(bonus) / max_history;
+    *h += bonus - *h * abs(bonus) / MOVE_SCORE_HISTORY_MAX;
 }
 
 static inline void age_history(void)
@@ -273,6 +287,7 @@ static inline void age_history(void)
 void clear_history(void)
 {
     memset(history_moves, 0, sizeof(history_moves));
+    memset(counter_moves, 0, sizeof(counter_moves));
 }
 
 static inline int quiescene(int alpha, int beta)
@@ -307,7 +322,7 @@ static inline int quiescene(int alpha, int beta)
     generate_captures(move_list);
 
     int move_scores[256];
-    score_moves(move_list, move_scores, 0, 0);
+    score_moves(move_list, move_scores, 0, 0, 0);
 
     for (int count = 0; count < move_list->count; count++)
     {
@@ -370,7 +385,6 @@ static inline int quiescene(int alpha, int beta)
 }
 
 // maybe decrease this to 3 or 2
-static const int full_depth_moves = 3;
 static const int reduction_limit = 3;
 
 static int static_evals[max_ply];
@@ -408,7 +422,7 @@ static inline int draw_score()
 }
 
 // negamax alpha beta search
-static inline int negamax(int alpha, int beta, int depth, int can_null)
+static inline int negamax(int alpha, int beta, int depth, int can_null, int prev_move)
 {
     int score;
 
@@ -518,7 +532,7 @@ static inline int negamax(int alpha, int beta, int depth, int can_null)
         if (next_depth < 1) next_depth = 1;
 
         // depth - 1 - R, R grows with depth
-        score = -negamax(-beta, -beta + 1, next_depth, 0);
+        score = -negamax(-beta, -beta + 1, next_depth, 0, 0);
 
         ply--;
 
@@ -558,8 +572,14 @@ static inline int negamax(int alpha, int beta, int depth, int can_null)
         enable_pv_scoring(move_list);
     }
 
+    int countermove = 0;
+    if (prev_move != 0)
+    {
+        countermove = counter_moves[get_move_piece(prev_move)][get_move_target(prev_move)];
+    }
+
     int move_scores[256];
-    score_moves(move_list, move_scores, tt_move, 1);
+    score_moves(move_list, move_scores, tt_move, 1, countermove);
 
     int moves_searched = 0;
 
@@ -571,6 +591,7 @@ static inline int negamax(int alpha, int beta, int depth, int can_null)
         arrange_next_move(move_list, move_scores, count);
 
         int move = move_list->moves[count];
+        int move_score = move_scores[count];
         int is_quiet = get_move_capture(move) == 0 && get_move_promoted(move) == 0;
 
         // SEE pruning
@@ -603,6 +624,8 @@ static inline int negamax(int alpha, int beta, int depth, int can_null)
 
         legal_moves++;
 
+        int gives_check = -1;
+
         // Quiet move pruning (Futility Pruning & Late Move Pruning) on non-PV nodes.
         // Checked after make_move so checking moves are never pruned, and after
         // legal_moves++ so pruned moves can never fake checkmate/stalemate.
@@ -613,7 +636,7 @@ static inline int negamax(int alpha, int beta, int depth, int can_null)
 
             if (prune_fp || prune_lmp)
             {
-                int gives_check = is_square_attacked(get_ls1b_index(bitboards[side == white ? piece_K : piece_k]), side ^ 1);
+                gives_check = is_square_attacked(get_ls1b_index(bitboards[side == white ? piece_K : piece_k]), side ^ 1);
                 if (!gives_check)
                 {
                     ply--;
@@ -626,29 +649,56 @@ static inline int negamax(int alpha, int beta, int depth, int can_null)
 
         if (worst_root)
         {
-            score = negamax(-infinity, infinity, depth - 1, 1);
+            score = negamax(-infinity, infinity, depth - 1, 1, move);
         }
         // full depth search
         else if (moves_searched == 0)
         {
-            score = -negamax(-beta, -alpha, depth - 1, 1);
+            score = -negamax(-beta, -alpha, depth - 1, 1, move);
         }
         // LMR (late move reduction)
         else
         {
+
             // condition to consider LMR
-            if(moves_searched >= full_depth_moves &&
-                depth >= reduction_limit &&
+            if(depth >= reduction_limit &&
                 in_check == 0 &&
-                get_move_capture(move_list->moves[count]) == 0 &&
-                get_move_promoted(move_list->moves[count]) == 0)
+                is_quiet &&
+                moves_searched >= 2 + pv_node)
             {
-                // search current move with reduced depth:
-                int R = lmr_table[depth < 63 ? depth : 63][moves_searched < 63 ? moves_searched : 63];
-                if (pv_node) R--;
-                if (R < 1) R = 1;
-                if (R > depth - 2) R = depth - 2;
-                score = -negamax(-alpha - 1, -alpha, depth - 1 - R, 1);
+                if (gives_check == -1)
+                {
+                    gives_check = is_square_attacked(get_ls1b_index(bitboards[side == white ? piece_K : piece_k]), side ^ 1);
+                }
+
+                if (!gives_check)
+                {
+                    // search current move with reduced depth:
+                    int R = lmr_table[depth < 63 ? depth : 63][moves_searched < 63 ? moves_searched : 63];
+                    if (pv_node) R--;
+                    // killer move check
+                    if (move_score < MOVE_SCORE_PROMOTION_QUEEN && move_score > MOVE_SCORE_HISTORY_MAX) R--;
+                    // check for history move
+                    if (move_score >= -MOVE_SCORE_HISTORY_MAX && move_score <= MOVE_SCORE_HISTORY_MAX)
+                    {
+                        R -= move_score / 5000;
+                    }
+                    if (!improving) R++;
+                    if (R < 1)
+                    {
+                        // hack to ensure that full-depth search is done
+                        score = alpha + 1;
+                    }
+                    else
+                    {
+                        if (R > depth - 2) R = depth - 2;
+                        score = -negamax(-alpha - 1, -alpha, depth - 1 - R, 1, move);
+                    }
+                }
+                else
+                {
+                    score = alpha + 1;
+                }
             }
             // hack to ensure that full-depth search is done
             else
@@ -660,11 +710,11 @@ static inline int negamax(int alpha, int beta, int depth, int can_null)
             if(score > alpha)
             {
                 // re-search at full depth but with narrowed score bandwith
-                score = -negamax(-alpha - 1, -alpha, depth-1, 1);
+                score = -negamax(-alpha - 1, -alpha, depth-1, 1, move);
 
                 // if LMR fails re-search at full depth and full score bandwith
                 if((score > alpha) && (score < beta))
-                    score = -negamax(-beta, -alpha, depth-1, 1);
+                    score = -negamax(-beta, -alpha, depth-1, 1, move);
             }
         }
 
@@ -709,7 +759,7 @@ static inline int negamax(int alpha, int beta, int depth, int can_null)
                 write_hash_entry(beta, depth, hash_flag_beta, best_move);
 
                 // only for quiet moves
-                if (get_move_capture(move_list->moves[count]) == 0)
+                if (is_quiet)
                 {
                     // story killer moves
                     // killer moves (don't store the same move in both slots)
@@ -726,6 +776,12 @@ static inline int negamax(int alpha, int beta, int depth, int can_null)
                     for (int i = 0; i < quiet_count; i++)
                     {
                         update_history(get_move_piece(quiets[i]), get_move_target(quiets[i]), -bonus);
+                    }
+
+                    // update counter moves
+                    if (prev_move != 0)
+                    {
+                        counter_moves[get_move_piece(prev_move)][get_move_target(prev_move)] = move;
                     }
                 }
 
@@ -823,7 +879,7 @@ void search_position(int depth)
             follow_pv = 1;
         }
 
-        score = negamax(alpha, beta, current_depth, 1);
+        score = negamax(alpha, beta, current_depth, 1, 0);
 
         if (stopped == 1) break;
 
@@ -850,10 +906,10 @@ void search_position(int depth)
         U64 nps = nodes * 1000 / (elapsed ? elapsed : 1);
 
         if (score > -mate_value && score < -mate_score)
-            append(info_buf, sizeof(info_buf), "info score mate %d depth %d nodes %llu nps %llu time %llu pv ", -(score + mate_value) / 2 - 1, current_depth, (unsigned long long) nodes, nps, elapsed);
+            append(info_buf, sizeof(info_buf), "info score mate %d depth %d nodes %llu nps %llu time %llu pv ", -(score + mate_value + 1) / 2, current_depth, (unsigned long long) nodes, nps, elapsed);
 
         else if (score > mate_score && score < mate_value)
-            append(info_buf, sizeof(info_buf), "info score mate %d depth %d nodes %llu nps %llu time %llu pv ", (mate_value - score) / 2 + 1, current_depth, (unsigned long long) nodes, nps, elapsed);
+            append(info_buf, sizeof(info_buf), "info score mate %d depth %d nodes %llu nps %llu time %llu pv ", (mate_value - score + 1) / 2, current_depth, (unsigned long long) nodes, nps, elapsed);
 
         else
             append(info_buf, sizeof(info_buf), "info score cp %d depth %d nodes %llu nps %llu time %llu pv ", score, current_depth, (unsigned long long) nodes, nps, elapsed);
