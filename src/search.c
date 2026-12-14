@@ -44,6 +44,9 @@ static int mvv_lva[12][12] = {
 
 #define max_ply 64
 
+static int excluded_moves[64];
+static int excluded_count;
+
 // killer moves [id][ply]
 static int killer_moves[2][max_ply];
 
@@ -592,6 +595,24 @@ static inline int negamax(int alpha, int beta, int depth, int can_null, int prev
 
         int move = move_list->moves[count];
         int move_score = move_scores[count];
+
+        if (ply == 0 && excluded_count > 0)
+        {
+            int excluded = 0;
+            for (int i = 0; i < excluded_count; i++)
+            {
+                if (move == excluded_moves [i])
+                {
+                    excluded = 1;
+                    break;
+                }
+            }
+            if (excluded)
+            {
+                continue;
+            }
+        }
+
         int is_quiet = get_move_capture(move) == 0 && get_move_promoted(move) == 0;
 
         // SEE pruning
@@ -756,7 +777,10 @@ static inline int negamax(int alpha, int beta, int depth, int can_null, int prev
             //fail hard beta cutoff
             if (score >= beta)
             {
-                write_hash_entry(beta, depth, hash_flag_beta, best_move);
+                if (!(ply == 0 && excluded_count > 0))
+                {
+                    write_hash_entry(beta, depth, hash_flag_beta, best_move);
+                }
 
                 // only for quiet moves
                 if (is_quiet)
@@ -811,7 +835,7 @@ static inline int negamax(int alpha, int beta, int depth, int can_null, int prev
         }
     }
 
-    if (!worst_root)
+    if (!worst_root && !(ply == 0 && excluded_count > 0))
     {
         write_hash_entry(alpha, depth, hash_flag, best_move);
     }
@@ -829,6 +853,42 @@ static void append(char *buf, size_t size, const char *fmt, ...)
     va_start(args, fmt);
     vsnprintf(buf + len, size - len, fmt, args);
     va_end(args);
+}
+
+typedef struct {
+    int score;
+    int length;
+    int moves[max_ply];
+} PVLine;
+
+static void format_pv_info(char *buf, size_t size, int depth, int multipv_idx, const PVLine *line, U64 elapsed)
+{
+    buf[0] = '\0';
+    U64 nps = nodes * 1000 / (elapsed ? elapsed : 1);
+
+    if (line->score > -mate_value && line->score < -mate_score)
+        append(buf, size,
+               "info depth %d multipv %d score mate %d nodes %llu nps %llu time %llu pv ",
+               depth, multipv_idx, -(line->score + mate_value + 1) / 2,
+               (unsigned long long) nodes, nps, elapsed);
+
+    else if (line->score > mate_score && line->score < mate_value)
+        append(buf, size,
+               "info depth %d multipv %d score mate %d nodes %llu nps %llu time %llu pv ",
+               depth, multipv_idx, (mate_value - line->score + 1) / 2,
+               (unsigned long long) nodes, nps, elapsed);
+
+    else
+        append(buf, size,
+               "info depth %d multipv %d score cp %d nodes %llu nps %llu time %llu pv ",
+               depth, multipv_idx, line->score,
+               (unsigned long long) nodes, nps, elapsed);
+
+    for (int i = 0; i < line->length; i++)
+    {
+        char mv[6];
+        append(buf, size, "%s ", print_move_to_string(line->moves[i], mv));
+    }
 }
 
 void search_position(int depth)
@@ -868,62 +928,92 @@ void search_position(int depth)
             break;
         }
 
-        if (current_personality.worst_move)
+        excluded_count = 0;
+
+        PVLine pv_lines[64];
+        int pv_count = 0;
+
+        for (int pv = 1; pv <= multipv; pv++)
         {
-            alpha = -infinity;
-            beta = infinity;
-            follow_pv = 0;
+            if (current_personality.worst_move || multipv > 1)
+            {
+                alpha = -infinity;
+                beta = infinity;
+                follow_pv = 0;
+            }
+            else
+            {
+                follow_pv = 1;
+            }
+
+            if (pv > 1)
+            {
+                pv_table[0][0] = 0;
+                pv_length[0] = 0;
+            }
+
+            score = negamax(alpha, beta, current_depth, 1, 0);
+
+            if (stopped == 1) break;
+
+            if (current_personality.worst_move)
+            {
+                score = -score;
+            }
+            else if ((score <= alpha) || (score >= beta))
+            {
+                alpha = -infinity;
+                beta = infinity;
+                pv--;
+                continue;
+            }
+
+            if (pv_table[0][0] == 0) break;
+
+            if (pv == 1)
+            {
+                best_root_move = pv_table[0][0];
+            }
+
+            if (excluded_count < 64)
+            {
+                excluded_moves[excluded_count++] = pv_table[0][0];
+            }
+
+            if (multipv == 1)
+            {
+                alpha = score - 50;
+                beta = score + 50;
+            }
+
+            PVLine new_line;
+            new_line.score = score;
+            new_line.length = pv_length[0] < max_ply ? pv_length[0] : max_ply;
+            memcpy(new_line.moves, pv_table[0], sizeof(int) * new_line.length);
+
+            int pos = pv_count++;
+            while (pos > 0 && new_line.score > pv_lines[pos - 1].score)
+            {
+                pv_lines[pos] = pv_lines[pos - 1];
+                pos--;
+            }
+            pv_lines[pos] = new_line;
+
+            best_root_move = pv_lines[0].moves[0];
         }
-        else
+
+        if (!stopped && pv_count > 0)
         {
-            follow_pv = 1;
-        }
-
-        score = negamax(alpha, beta, current_depth, 1, 0);
-
-        if (stopped == 1) break;
-
-        if (current_personality.worst_move)
-        {
-            score = -score;
-        }
-        else if ((score <= alpha) || (score >= beta))
-        {
-            alpha = -infinity;
-            beta = infinity;
-            // DEBUG: claude suggested this
-            current_depth--;
-            continue;
-        }
-
-        best_root_move = pv_table[0][0];
-
-        alpha = score - 50;
-        beta = score + 50;
-
-        info_buf[0] = 0;
-        U64 elapsed = get_time_ms() - starttime;
-        U64 nps = nodes * 1000 / (elapsed ? elapsed : 1);
-
-        if (score > -mate_value && score < -mate_score)
-            append(info_buf, sizeof(info_buf), "info score mate %d depth %d nodes %llu nps %llu time %llu pv ", -(score + mate_value + 1) / 2, current_depth, (unsigned long long) nodes, nps, elapsed);
-
-        else if (score > mate_score && score < mate_value)
-            append(info_buf, sizeof(info_buf), "info score mate %d depth %d nodes %llu nps %llu time %llu pv ", (mate_value - score + 1) / 2, current_depth, (unsigned long long) nodes, nps, elapsed);
-
-        else
-            append(info_buf, sizeof(info_buf), "info score cp %d depth %d nodes %llu nps %llu time %llu pv ", score, current_depth, (unsigned long long) nodes, nps, elapsed);
-
-        for (int count = 0; count < pv_length[0]; count++)
-        {
-            char mv[6];
-            append(info_buf, sizeof(info_buf), "%s ", print_move_to_string(pv_table[0][count], mv));
-        }
-
-        if (current_depth >= min_info_depth)
-        {
-            printf("%s\n", info_buf);
-            info_printed = 1;
+            U64 elapsed = get_time_ms() - starttime;
+            for (int i = 0; i < pv_count; i++)
+            {
+                format_pv_info(info_buf, sizeof(info_buf), current_depth, i + 1, &pv_lines[i], elapsed);
+                if (current_depth >= min_info_depth || current_depth == depth)
+                {
+                    printf("%s\n", info_buf);
+                    info_printed = 1;
+                }
+            }
         }
     }
 

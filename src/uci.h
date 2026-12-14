@@ -3,6 +3,8 @@
 
 #include "types.h"
 
+extern int multipv;
+
 // -------- Time control vars ---------- //
 
 // exit from engine flag

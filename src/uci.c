@@ -10,6 +10,9 @@
 #else
 #include <unistd.h>
 #endif
+
+int multipv = 1;
+
 // -------- Time control vars ---------- //
 
 int quit = 0;
@@ -274,7 +277,10 @@ void parse_go(char *command)
     if (engine_color != side)
     {
         engine_color = side;
-        clear_hash_table(); // TT scores depend on engine color
+        if (!current_personality.is_default)
+        {
+            clear_hash_table(); // TT scores depend on engine color
+        }
         printf("info string search color=%s keep_queens=%d contempt=%d\n",
         engine_color == white ? "white" : "black",
        current_personality.keep_queens, current_personality.contempt);
@@ -314,6 +320,10 @@ static void parse_setoption(char *line)
                value, current_personality.keep_queens, current_personality.contempt,
                current_personality.king_danger[0], current_personality.king_danger[1]);
     }
+    else if (strncmp(name, "MultiPV ", 8) == 0)
+    {
+        multipv = atoi(value);
+    }
 }
 
 /*
@@ -333,7 +343,7 @@ void uci_loop(void)
         memset(input, 0, sizeof(input));
         fflush(stdout);
 
-        if (!fgets(input, 2000, stdin))
+        if (!fgets(input, 16384, stdin))
         {
             continue;
         }
@@ -376,12 +386,19 @@ void uci_loop(void)
             printf("id name Breach 0.1\n");
             printf("id author cubiclp\n");
             print_personality_option();
+            printf("option name MultiPV type spin default 1 min 1 max 10\n");
             printf("uciok\n");
         }
         else if (strncmp(input, "eval", 4) == 0)
         {
             engine_color = side;
             printf("eval: %d\n", evaluate());
+            fflush(stdout);
+        }
+        else if (strncmp(input, "see ", 4) == 0)
+        {
+            int m = parse_move(input + 4);
+            printf("see %d\n", m ? see(m) : 0);
             fflush(stdout);
         }
     }
