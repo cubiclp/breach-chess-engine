@@ -363,7 +363,7 @@ void generate_moves(moves *move_list)
     }
 }
 
-// generate only capture moves (for quiescence search)
+// generate capture moves and quiet queen promotions (for quiescence search)
 void generate_captures(moves *move_list)
 {
     move_list->count = 0;
@@ -386,6 +386,16 @@ void generate_captures(moves *move_list)
                 while (bitboard != 0)
                 {
                     source_square = get_ls1b_index(bitboard);
+
+                    // quiet queen promotions
+                    if (source_square >= a7 && source_square <= h7)
+                    {
+                        target_square = source_square - 8;
+                        if (!get_bit(occupancies[both], target_square))
+                        {
+                            add_move(move_list, encode_move(source_square, target_square, piece, piece_Q, 0, 0, 0, 0));
+                        }
+                    }
 
                     // pawn captures
                     attacks = pawn_attacks[white][source_square] & occupancies[black];
@@ -430,6 +440,16 @@ void generate_captures(moves *move_list)
                 while (bitboard != 0)
                 {
                     source_square = get_ls1b_index(bitboard);
+
+                    // quiet queen promotions
+                    if (source_square >= a2 && source_square <= h2)
+                    {
+                        target_square = source_square + 8;
+                        if (!get_bit(occupancies[both], target_square))
+                        {
+                            add_move(move_list, encode_move(source_square, target_square, piece, piece_q, 0, 0, 0, 0));
+                        }
+                    }
 
                     // pawn captures
                     attacks = pawn_attacks[black][source_square] & occupancies[white];

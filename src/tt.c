@@ -2,89 +2,134 @@
 #include "types.h"
 #include "search.h"
 #include "board.h"
+#include "eval.h"
 
-static tt hash_table[hash_size];
+typedef struct {
+    tt entries[tt_bucket_size];
+} tt_bucket;
+
+_Static_assert(sizeof(tt_bucket) == 64, "tt bucket must fit in one 64-byte cache line");
+
+_Alignas(64) static tt_bucket hash_table[hash_buckets];
+static uint8_t tt_age = 0;
 
 void clear_hash_table(void)
 {
     memset(hash_table, 0, sizeof(hash_table));
+    tt_age = 0;
 }
 
-inline int read_hash_entry(int alpha, int beta, int depth)
+void tt_new_search(void)
 {
-    tt *hash_entry = &hash_table[hash_key & hash_mask];
+    tt_age = (uint8_t)((tt_age + 1) & 63);
+}
 
-    if (hash_entry->hash_upper == (U32)(hash_key >> 32))
+int probe_hash_entry(tt_data *out)
+{
+    tt_bucket *bucket = &hash_table[hash_key & hash_mask];
+    U32 hash_upper = (U32)(hash_key >> 32);
+
+    for (int i = 0; i < tt_bucket_size; i++)
     {
-        if (hash_entry->depth >= depth)
+        tt *entry = &bucket->entries[i];
+        uint8_t flag = entry->flag_age & 3;
+
+        if (flag == hash_flag_none)
         {
-            int score = hash_entry->score;
+            return 0;
+        }
+
+        if (entry->hash_upper == hash_upper)
+        {
+            int score = entry->score;
 
             // retrieve score independent from the actual path
             // from root node (position) to current node (position)
             if (score < -mate_score) score += ply;
             if (score > mate_score) score -= ply;
 
-            // match PV
-            if (hash_entry->flag == hash_flag_exact)
-            {
-                return score;
-            }
-            // match fail low
-            if ((hash_entry->flag == hash_flag_alpha) && (score <= alpha))
-            {
-                return alpha;
-            }
-            // match fail high
-            if ((hash_entry->flag == hash_flag_beta) && (score >= beta))
-            {
-                return beta;
-            }
+            out->score = score;
+            out->move  = entry->move;
+            out->eval  = entry->eval;
+            out->depth = entry->depth;
+            out->flag  = flag;
+            return 1;
         }
-    }
-
-    // TODO: bug in tutorial code? uncomment this
-    return no_hash_entry;
-}
-
-// read only the stored best move of the current position (0 if none).
-// Independent of depth and bounds: even a shallow entry's move is a good guess
-// for move ordering. A hash collision can only yield a move that is not in the
-// generated move list, in which case it is simply never matched.
-inline int read_hash_move(void)
-{
-    tt *hash_entry = &hash_table[hash_key & hash_mask];
-
-    if (hash_entry->hash_upper == (U32)(hash_key >> 32))
-    {
-        return hash_entry->move;
     }
 
     return 0;
 }
 
-inline void write_hash_entry(int score, int depth, int hash_flag, int best_move)
+void write_hash_entry(int score, int depth, int hash_flag, int best_move, int static_eval)
 {
-    tt *hash_entry = &hash_table[hash_key & hash_mask];
-
-    // store score independent from actual path from root position to current position
-    // from root node (position) to current node (position)
-    if (score < -mate_score) score -= ply;
-    if (score > mate_score) score += ply;
-
+    tt_bucket *bucket = &hash_table[hash_key & hash_mask];
     U32 hash_upper = (U32)(hash_key >> 32);
+
+    tt *replace = &bucket->entries[0];
+    int worst_quality = 1000000;
+
+    // slots fill from 0..3 and are never cleared individually, so an empty slot
+    // means this position cannot appear later in the bucket
+    for (int i = 0; i < tt_bucket_size; i++)
+    {
+        tt *entry = &bucket->entries[i];
+        uint8_t flag = entry->flag_age & 3;
+
+        if (flag == hash_flag_none || entry->hash_upper == hash_upper)
+        {
+            replace = entry;
+            break;
+        }
+
+        int age_diff = (int)(((unsigned)tt_age - (unsigned)(entry->flag_age >> 2)) & 63U);
+        int quality = entry->depth - age_diff * 8;
+        if (quality < worst_quality)
+        {
+            worst_quality = quality;
+            replace = entry;
+        }
+    }
+
+    uint8_t old_flag = replace->flag_age & 3;
+    int same_pos = (old_flag != hash_flag_none && replace->hash_upper == hash_upper);
+
+    // keep a much deeper entry for the same position from the current search
+    if (same_pos && (replace->flag_age >> 2) == tt_age
+        && hash_flag != hash_flag_exact && depth + 3 < replace->depth)
+    {
+        if (best_move != 0 && replace->move == 0)
+        {
+            replace->move = best_move;
+        }
+        return;
+    }
 
     // no move found at this node (fail low): keep the old move if the entry
     // belongs to the same position, so we don't throw away a useful ordering hint
-    if (best_move == 0 && hash_entry->hash_upper == hash_upper)
+    if (best_move == 0 && same_pos)
     {
-        best_move = hash_entry->move;
+        best_move = replace->move;
     }
 
-    // write hash entry data
-    hash_entry->hash_upper = hash_upper;
-    hash_entry->score = score;
-    hash_entry->move = best_move;
-    hash_entry->flag = (uint8_t) hash_flag;
-    hash_entry->depth = (uint8_t) depth;
+    // keep the old static eval if this write did not compute one (e.g. in check)
+    if (static_eval == eval_none && same_pos)
+    {
+        static_eval = replace->eval;
+    }
+    else if (static_eval != eval_none)
+    {
+        if (static_eval > 31000) static_eval = 31000;
+        if (static_eval < -31000) static_eval = -31000;
+    }
+
+    // store score independent from actual path from root position to current position
+    if (score < -mate_score) score -= ply;
+    if (score > mate_score) score += ply;
+
+    replace->hash_upper = hash_upper;
+    replace->score      = score;
+    replace->move       = best_move;
+    replace->eval       = (I16) static_eval;
+    replace->depth      = (uint8_t) depth;
+    replace->flag_age   = (uint8_t)((tt_age << 2) | (hash_flag & 3));
 }

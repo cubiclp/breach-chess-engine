@@ -293,6 +293,24 @@ void clear_history(void)
     memset(counter_moves, 0, sizeof(counter_moves));
 }
 
+// refine static eval using a TT score when its bound tightens the estimate
+static inline int refine_eval(int static_eval, const tt_data *tte)
+{
+    if (abs(tte->score) >= mate_score)
+    {
+        return static_eval;
+    }
+
+    if (tte->flag == hash_flag_exact
+        || (tte->flag == hash_flag_beta  && tte->score > static_eval)
+        || (tte->flag == hash_flag_alpha && tte->score < static_eval))
+    {
+        return tte->score;
+    }
+
+    return static_eval;
+}
+
 static inline int quiescene(int alpha, int beta)
 {
     if ((nodes & 2047) == 0)
@@ -300,38 +318,73 @@ static inline int quiescene(int alpha, int beta)
         communicate();
     }
 
-    nodes++;
-
-    //  too deep ply, array overflow, likely this is never reached (64 plys deep)
-    if (ply > max_ply - 1)
+    // too deep ply, array overflow, likely this is never reached (64 plys deep)
+    if (ply >= max_ply - 1)
     {
         return evaluate();
     }
 
-    int evaluation = evaluate();
+    int pv_node = beta - alpha > 1;
 
-    // fail hard cutoff
-    if (evaluation >= beta)
+    tt_data tte;
+    int tt_hit = probe_hash_entry(&tte);
+    int tt_move = tt_hit ? tte.move : 0;
+
+    if (!pv_node && tt_hit)
     {
-        return beta;
+        if (tte.flag == hash_flag_exact) return tte.score;
+        if (tte.flag == hash_flag_alpha && tte.score <= alpha) return alpha;
+        if (tte.flag == hash_flag_beta  && tte.score >= beta)  return beta;
     }
 
-    if (evaluation > alpha)
+    nodes++;
+
+    int in_check = is_square_attacked((side == white)
+        ? get_ls1b_index(bitboards[piece_K])
+        : get_ls1b_index(bitboards[piece_k]), side ^ 1);
+
+    int raw_eval = eval_none;
+
+    if (!in_check)
     {
-        alpha = evaluation;
+        raw_eval = (tt_hit && tte.eval != eval_none) ? tte.eval : evaluate();
+        int stand_pat = tt_hit ? refine_eval(raw_eval, &tte) : raw_eval;
+
+        // fail hard cutoff
+        if (stand_pat >= beta)
+        {
+            return beta;
+        }
+
+        if (stand_pat > alpha)
+        {
+            alpha = stand_pat;
+        }
     }
 
     moves move_list[1];
-    generate_captures(move_list);
+    if (in_check)
+    {
+        generate_moves(move_list);
+    }
+    else
+    {
+        generate_captures(move_list);
+    }
 
     int move_scores[256];
-    score_moves(move_list, move_scores, 0, 0, 0);
+    score_moves(move_list, move_scores, tt_move, 0, 0);
+
+    int legal_moves = 0;
+    int best_move = 0;
 
     for (int count = 0; count < move_list->count; count++)
     {
         arrange_next_move(move_list, move_scores, count);
 
-        if (see(move_list->moves[count]) < 0)
+        int move = move_list->moves[count];
+
+        if (!in_check && see(move) < 0)
         {
             continue;
         }
@@ -343,7 +396,7 @@ static inline int quiescene(int alpha, int beta)
         repetition_index++;
         repetition_table[repetition_index] = hash_key;
 
-        if (make_move(move_list->moves[count]) == 0)
+        if (make_move(move) == 0)
         {
             // illegal move
             ply--;
@@ -353,6 +406,8 @@ static inline int quiescene(int alpha, int beta)
 
             continue;
         }
+
+        legal_moves++;
 
         int score = -quiescene(-beta, -alpha);
 
@@ -371,17 +426,24 @@ static inline int quiescene(int alpha, int beta)
         // found a better move
         if (score > alpha)
         {
-            // PV (principal variation) node/move
             alpha = score;
+            best_move = move;
 
-            //fail hard beta cutoff
+            // fail hard beta cutoff
             if (score >= beta)
             {
-                // move/node fails high
+                write_hash_entry(beta, 0, hash_flag_beta, best_move, raw_eval);
                 return beta;
             }
         }
     }
+
+    if (in_check && legal_moves == 0)
+    {
+        return -mate_value + ply;
+    }
+
+    write_hash_entry(alpha, 0, hash_flag_alpha, best_move, raw_eval);
 
     // node/move fails low
     return alpha;
@@ -439,15 +501,6 @@ static inline int negamax(int alpha, int beta, int depth, int can_null, int prev
         return draw_score();
     }
 
-    // a hack by Pedro Castro to figure out whether the current is PV node or not
-    int pv_node = beta - alpha > 1;
-
-    // read hash entry if not rook ply and not PV node
-    if (ply && (score = read_hash_entry(alpha, beta, depth)) != no_hash_entry && pv_node == 0)
-    {
-        return score;
-    }
-
     if ((nodes & 2047) == 0)
     {
         communicate();
@@ -455,7 +508,7 @@ static inline int negamax(int alpha, int beta, int depth, int can_null, int prev
 
     pv_length[ply] = ply;
 
-    //  too deep ply, array overflow, likely this is never reached (64 plys deep)
+    // too deep ply, array overflow, likely this is never reached (64 plys deep)
     if (ply >= max_ply - 1)
     {
         return evaluate();
@@ -465,7 +518,7 @@ static inline int negamax(int alpha, int beta, int depth, int can_null, int prev
         ? get_ls1b_index(bitboards[piece_K])
         : get_ls1b_index(bitboards[piece_k]), side ^ 1);
 
-    // check for 50  move rule
+    // check for 50 move rule
     if (ply && half_move_clock >= 100 && !in_check)
     {
         return draw_score();
@@ -474,23 +527,44 @@ static inline int negamax(int alpha, int beta, int depth, int can_null, int prev
     if (in_check) depth++;
     if (depth <= 0) return quiescene(alpha, beta);
 
+    // a hack by Pedro Castro to figure out whether the current is PV node or not
+    int pv_node = beta - alpha > 1;
+
+    tt_data tte;
+    int tt_hit = probe_hash_entry(&tte);
+    int tt_move = tt_hit ? tte.move : 0;
+
+    // read hash entry if not root ply and not PV node
+    if (ply && !pv_node && tt_hit && tte.depth >= depth)
+    {
+        if (tte.flag == hash_flag_exact) return tte.score;
+        if (tte.flag == hash_flag_alpha && tte.score <= alpha) return alpha;
+        if (tte.flag == hash_flag_beta  && tte.score >= beta)  return beta;
+    }
+
     nodes++;
 
     int worst_root = ply == 0 && current_personality.worst_move;
 
-    int static_eval = in_check ? eval_none : evaluate();
-    static_evals[ply] = static_eval;
+    int raw_eval = eval_none;
+    int static_eval = eval_none;
+    if (!in_check)
+    {
+        raw_eval = (tt_hit && tte.eval != eval_none) ? tte.eval : evaluate();
+        static_eval = tt_hit ? refine_eval(raw_eval, &tte) : raw_eval;
+    }
+    static_evals[ply] = raw_eval;
 
     int improving = 0;
     if (!in_check)
     {
         if (ply >= 2 && static_evals[ply - 2] != eval_none)
         {
-            improving = static_eval > static_evals[ply - 2];
+            improving = raw_eval > static_evals[ply - 2];
         }
         else if (ply >= 4 && static_evals[ply - 4] != eval_none)
         {
-            improving = static_eval > static_evals[ply - 4];
+            improving = raw_eval > static_evals[ply - 4];
         }
     }
 
@@ -556,10 +630,6 @@ static inline int negamax(int alpha, int beta, int depth, int can_null, int prev
             return beta;
         }
     }
-
-    // best move stored for this position (hash_key is restored after the null move above).
-    // read it regardless of depth/bounds: it is only used to order the moves.
-    int tt_move = read_hash_move();
 
     // internal iterative reduction
     if (depth >= 4 && tt_move == 0)
@@ -779,7 +849,7 @@ static inline int negamax(int alpha, int beta, int depth, int can_null, int prev
             {
                 if (!(ply == 0 && excluded_count > 0))
                 {
-                    write_hash_entry(beta, depth, hash_flag_beta, best_move);
+                    write_hash_entry(beta, depth, hash_flag_beta, best_move, raw_eval);
                 }
 
                 // only for quiet moves
@@ -837,7 +907,7 @@ static inline int negamax(int alpha, int beta, int depth, int can_null, int prev
 
     if (!worst_root && !(ply == 0 && excluded_count > 0))
     {
-        write_hash_entry(alpha, depth, hash_flag, best_move);
+        write_hash_entry(alpha, depth, hash_flag, best_move, raw_eval);
     }
 
     // node/move fails low
@@ -904,6 +974,7 @@ void search_position(int depth)
     memset(pv_table, 0, sizeof(pv_table));
     memset(pv_length, 0, sizeof(pv_length));
     age_history();
+    tt_new_search();
 
     for (int i = 0; i < max_ply; i++)
     {
