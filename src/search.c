@@ -469,7 +469,7 @@ void init_search_tables(void)
 
 static inline int futility_margin(int depth)
 {
-    return 100 + 80 * depth;
+    return 80 + 90 * depth;
 }
 
 static inline int lmp_margin(int depth, int improving)
@@ -479,7 +479,7 @@ static inline int lmp_margin(int depth, int improving)
 
 static inline int see_prune_margin(int depth, int is_quiet)
 {
-    return is_quiet ? -25 * depth * depth : -90 * depth * depth;
+    return is_quiet ? -20 * depth * depth : -90 * depth;
 }
 static inline int draw_score()
 {
@@ -569,8 +569,8 @@ static inline int negamax(int alpha, int beta, int depth, int can_null, int prev
     }
 
     // reverse futility pruning: static eval is so far above beta that a shallow search won't change that
-    int rfp_margin = (improving ? 80 : 100) * depth;
-    if (!pv_node && !in_check && depth <= 6 && abs(beta) < mate_score && static_eval - rfp_margin >= beta)
+    int rfp_margin = (improving ? 70 : 95) * depth;
+    if (!pv_node && !in_check && depth <= 7 && abs(beta) < mate_score && static_eval - rfp_margin >= beta)
     {
         return beta;
     }
@@ -606,7 +606,7 @@ static inline int negamax(int alpha, int beta, int depth, int can_null, int prev
 
         int R = 3 + depth / 3 + eval_bonus;
         int next_depth = depth - 1 - R;
-        if (next_depth < 1) next_depth = 1;
+        if (next_depth < 0) next_depth = 0;
 
         // depth - 1 - R, R grows with depth
         score = -negamax(-beta, -beta + 1, next_depth, 0, 0);
@@ -686,7 +686,7 @@ static inline int negamax(int alpha, int beta, int depth, int can_null, int prev
         int is_quiet = get_move_capture(move) == 0 && get_move_promoted(move) == 0;
 
         // SEE pruning
-        if (moves_searched > 0 && !pv_node && !in_check && depth <= 6
+        if (moves_searched > 0 && !pv_node && !in_check && depth <= 8
             && get_move_promoted(move) == 0 && abs(alpha) < mate_score)
         {
             if (!see_ge(move, see_prune_margin(depth, is_quiet)))
@@ -722,7 +722,7 @@ static inline int negamax(int alpha, int beta, int depth, int can_null, int prev
         // legal_moves++ so pruned moves can never fake checkmate/stalemate.
         if (moves_searched > 0 && !pv_node && !in_check && is_quiet && abs(alpha) < mate_score)
         {
-            int prune_fp = depth <= 3 && static_eval + futility_margin(depth) <= alpha;
+            int prune_fp = depth <= 5 && static_eval + futility_margin(depth) <= alpha;
             int prune_lmp = depth <= 5 && quiet_count >= lmp_margin(depth, improving);
 
             if (prune_fp || prune_lmp)
@@ -772,7 +772,7 @@ static inline int negamax(int alpha, int beta, int depth, int can_null, int prev
                     // check for history move
                     if (move_score >= -MOVE_SCORE_HISTORY_MAX && move_score <= MOVE_SCORE_HISTORY_MAX)
                     {
-                        R -= move_score / 5000;
+                        R -= move_score / 3000;
                     }
                     if (!improving) R++;
                     if (R < 1)
